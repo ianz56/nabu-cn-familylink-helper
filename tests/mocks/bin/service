@@ -1,0 +1,3 @@
+#!/bin/sh
+printf 'service %s\n' "$*" >> "${MOCK_CALL_LOG:-/dev/null}"
+exit 0

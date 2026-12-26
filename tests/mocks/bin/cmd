@@ -1,0 +1,109 @@
+#!/bin/sh
+# Mock Android 'cmd' binary for host tests.
+
+printf 'cmd %s\n' "$*" >> "${MOCK_CALL_LOG:-/dev/null}"
+
+sub="$1"
+shift 2>/dev/null || true
+
+case "$sub" in
+  user)
+    if [ "$1" = "list" ]; then
+      if [ "${MOCK_CMD_USER_FAIL:-0}" = "1" ]; then
+        exit 1
+      fi
+      if [ -f "$MOCK_STATE_DIR/users_list_v" ]; then
+        cat "$MOCK_STATE_DIR/users_list_v"
+      fi
+      exit 0
+    fi
+    ;;
+  activity)
+    action="$1"
+    shift 2>/dev/null || true
+    case "$action" in
+      get-current-user)
+        if [ -f "$MOCK_STATE_DIR/current_user" ]; then
+          cat "$MOCK_STATE_DIR/current_user"
+        else
+          printf '0\n'
+        fi
+        exit 0
+        ;;
+      is-user-stopped)
+        uid="$1"
+        if [ -f "$MOCK_STATE_DIR/user_stopped_countdown_${uid}" ]; then
+          cnt=$(cat "$MOCK_STATE_DIR/user_stopped_countdown_${uid}")
+          if [ "$cnt" -le 0 ] 2>/dev/null; then
+            printf 'STOPPED\n' > "$MOCK_STATE_DIR/user_state_${uid}"
+            rm -f "$MOCK_STATE_DIR/user_stopped_countdown_${uid}"
+          else
+            printf '%s\n' "$((cnt - 1))" > "$MOCK_STATE_DIR/user_stopped_countdown_${uid}"
+          fi
+        fi
+        st="STOPPED"
+        [ -f "$MOCK_STATE_DIR/user_state_${uid}" ] && st=$(cat "$MOCK_STATE_DIR/user_state_${uid}")
+        if [ "$st" = "STOPPED" ]; then
+          printf 'true\n'
+        else
+          printf 'false\n'
+        fi
+        exit 0
+        ;;
+      get-started-user-state)
+        uid="$1"
+        st="UNKNOWN"
+        [ -f "$MOCK_STATE_DIR/user_state_${uid}" ] && st=$(cat "$MOCK_STATE_DIR/user_state_${uid}")
+        if [ "$st" = "STOPPED" ]; then
+          printf 'User %s state is not started\n' "$uid"
+          exit 0
+        elif [ "$st" = "UNKNOWN" ]; then
+          printf 'UNKNOWN\n'
+          exit 1
+        else
+          printf '%s\n' "$st"
+          exit 0
+        fi
+        ;;
+      stop-user)
+        uid=""
+        for arg in "$@"; do
+          case "$arg" in
+            -*) ;;
+            *) uid="$arg" ;;
+          esac
+        done
+        if [ "${MOCK_STOP_USER_EXIT:-0}" != "0" ]; then
+          printf 'Error stopping user %s\n' "$uid" >&2
+          exit "$MOCK_STOP_USER_EXIT"
+        fi
+        if [ -f "$MOCK_STATE_DIR/stop_user_leaves_state_${uid}" ]; then
+          cat "$MOCK_STATE_DIR/stop_user_leaves_state_${uid}" > "$MOCK_STATE_DIR/user_state_${uid}"
+        else
+          printf 'STOPPED\n' > "$MOCK_STATE_DIR/user_state_${uid}"
+        fi
+        exit 0
+        ;;
+      switch-user)
+        uid="$1"
+        if [ "${MOCK_SWITCH_FAIL:-0}" = "1" ]; then
+          printf 'Error switching to user %s\n' "$uid" >&2
+          exit 1
+        fi
+        printf '%s\n' "$uid" > "$MOCK_STATE_DIR/current_user"
+        exit 0
+        ;;
+      set-stop-user-on-switch)
+        printf '%s\n' "$1" > "$MOCK_STATE_DIR/stop_user_on_switch"
+        exit 0
+        ;;
+    esac
+    ;;
+  display)
+    if [ "$1" = "set-user-preferred-display-mode" ]; then
+      exit 0
+    fi
+    ;;
+esac
+
+exit 0

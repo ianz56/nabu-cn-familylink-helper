@@ -1,0 +1,3 @@
+#!/bin/sh
+printf 'chcon %s\n' "$*" >> "${MOCK_CALL_LOG:-/dev/null}"
+exit 0

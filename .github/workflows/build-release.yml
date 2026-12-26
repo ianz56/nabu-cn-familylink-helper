@@ -1,4 +1,4 @@
-name: Build and Release Magisk Module
+name: Build and Release Module
 
 on:
   push:
@@ -68,8 +68,6 @@ jobs:
 
           ZIP_NAME="${MODULE_ID}-${MODULE_VERSION}.zip"
 
-          # Determine if this should be a pre-release
-          # Marked as prerelease if manual trigger 'prerelease' is 'true' OR if the tag matches prerelease formats (e.g., contains rc, beta, alpha, pre, or -)
           IS_PRERELEASE="false"
           if [ "${{ github.event.inputs.prerelease }}" = "true" ]; then
             IS_PRERELEASE="true"
@@ -91,17 +89,66 @@ jobs:
           echo "Release tag: $RELEASE_TAG"
           echo "Pre-release: $IS_PRERELEASE"
 
+      - name: Verify required files, shell syntax, and LF line endings
+        shell: bash
+        run: |
+          required=(
+            module.prop
+            config.conf
+            post-fs-data.sh
+            service.sh
+            action.sh
+            auto_switch.sh
+            customize.sh
+            META-INF/com/google/android/update-binary
+            META-INF/com/google/android/updater-script
+          )
+          for f in "${required[@]}"; do
+            if [ ! -f "$f" ]; then
+              echo "Missing required file: $f" >&2
+              exit 1
+            fi
+          done
+          if [ ! -d lib ] || [ -z "$(find lib -maxdepth 2 -type f -name '*.sh')" ]; then
+            echo "Missing required library scripts under lib/" >&2
+            exit 1
+          fi
+
+          while IFS= read -r -d '' sh_file; do
+            if grep -q $'\r' "$sh_file"; then
+              echo "CRLF detected in $sh_file" >&2
+              exit 1
+            fi
+            sh -n "$sh_file"
+          done < <(find . -maxdepth 3 \( -path './tests' -o -path './.git' \) -prune -o -type f -name '*.sh' -print0)
+
+          for f in module.prop config.conf META-INF/com/google/android/update-binary META-INF/com/google/android/updater-script; do
+            if grep -q $'\r' "$f"; then
+              echo "CRLF detected in $f" >&2
+              exit 1
+            fi
+          done
+          sh -n META-INF/com/google/android/update-binary
+
       - name: Build module ZIP
         shell: bash
         run: |
           mkdir -p dist
+          EXTRA_FILES=()
+          if [ -d system ]; then
+            EXTRA_FILES+=(system)
+          fi
           zip -r "dist/${{ steps.meta.outputs.zip_name }}" \
             module.prop \
+            config.conf \
+            post-fs-data.sh \
             service.sh \
             action.sh \
             auto_switch.sh \
             customize.sh \
-            META-INF
+            lib \
+            META-INF \
+            "${EXTRA_FILES[@]}"
 
           unzip -l "dist/${{ steps.meta.outputs.zip_name }}"
 
@@ -129,7 +176,6 @@ jobs:
           fi
 
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            # If release exists, upload the artifact (can also modify prerelease status if needed)
             gh release upload "$RELEASE_TAG" "$ZIP_PATH" --clobber
             if [ "$IS_PRERELEASE" = "true" ]; then
               gh release edit "$RELEASE_TAG" --prerelease
@@ -139,6 +185,5 @@ jobs:
               $PRERELEASE_FLAG \
               --target "$GITHUB_SHA" \
               --title "$MODULE_NAME $MODULE_VERSION" \
-              --notes "Automated Magisk module build for $MODULE_NAME $MODULE_VERSION."
+              --notes "Automated module build for $MODULE_NAME $MODULE_VERSION (KernelSU / Magisk / APatch)."
           fi
-

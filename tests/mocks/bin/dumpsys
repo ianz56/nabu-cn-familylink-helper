@@ -1,0 +1,40 @@
+#!/bin/sh
+# Mock Android 'dumpsys' binary for host tests.
+
+printf 'dumpsys %s\n' "$*" >> "${MOCK_CALL_LOG:-/dev/null}"
+
+case "$1" in
+  power)
+    if [ "${MOCK_DUMPSYS_POWER_EMPTY:-0}" = "1" ]; then
+      exit 0
+    fi
+    if [ "${MOCK_DUMPSYS_LARGE_POWER:-0}" = "1" ]; then
+      awk 'BEGIN { for (i = 0; i < 2600; i++) print "  WakeLock padding line " i " 0123456789abcdef0123456789abcdef0123456789abcdef" }'
+    fi
+    w="Awake"
+    [ -f "$MOCK_STATE_DIR/wakefulness" ] && w=$(cat "$MOCK_STATE_DIR/wakefulness")
+    [ -n "$w" ] && printf '  mWakefulness=%s\n' "$w"
+    exit 0
+    ;;
+  display)
+    if [ "${MOCK_DUMPSYS_DISPLAY_EMPTY:-0}" = "1" ]; then
+      exit 0
+    fi
+    s="ON"
+    [ -f "$MOCK_STATE_DIR/screen_state" ] && s=$(cat "$MOCK_STATE_DIR/screen_state")
+    [ -n "$s" ] && printf '  mScreenState=%s\n  Display State=%s\n' "$s" "$s"
+    exit 0
+    ;;
+  window)
+    w="Awake"
+    [ -f "$MOCK_STATE_DIR/wakefulness" ] && w=$(cat "$MOCK_STATE_DIR/wakefulness")
+    if [ "$w" = "Awake" ]; then
+      printf '  mAwake=true mScreenOnEarly=true mScreenOnFully=true\n'
+    else
+      printf '  mAwake=false mScreenOnEarly=false mScreenOnFully=false\n'
+    fi
+    exit 0
+    ;;
+esac
+
+exit 0

@@ -1,0 +1,3 @@
+#!/bin/sh
+printf 'chown %s\n' "$*" >> "${MOCK_CALL_LOG:-/dev/null}"
+exit 0

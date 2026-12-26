@@ -1,0 +1,13 @@
+#!/bin/sh
+# Mock Android 'pm' binary for host tests.
+
+printf 'pm %s\n' "$*" >> "${MOCK_CALL_LOG:-/dev/null}"
+
+if [ "$1" = "list" ] && [ "$2" = "users" ]; then
+  if [ -f "$MOCK_STATE_DIR/pm_list_users" ]; then
+    cat "$MOCK_STATE_DIR/pm_list_users"
+  fi
+  exit 0
+fi
+
+exit 0

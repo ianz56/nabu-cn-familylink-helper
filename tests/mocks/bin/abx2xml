@@ -1,0 +1,10 @@
+#!/bin/sh
+printf 'abx2xml %s\n' "$*" >> "${MOCK_CALL_LOG:-/dev/null}"
+if [ "${MOCK_ABX2XML_FAIL:-0}" = "1" ]; then
+  exit 1
+fi
+in_file="$1"
+out_file="$2"
+[ -f "$in_file" ] || exit 1
+sed '1{/^<!-- MOCK_ABX -->$/d;}' "$in_file" > "$out_file"
+exit 0

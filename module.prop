@@ -1,6 +1,6 @@
 id=nabu-global-helper
 name=Nabu Global Auto-Switch & Display Helper
-version=v2.2.1
-versionCode=221
+version=v2.3.1
+versionCode=231
 author=Ian Perdiansah
-description=Auto-kill secondary users on switch, auto-switch to User 0 on screen off, 60Hz lock, Second Space adaptive thermal profile, and Family Link supervision fix for Xiaomi Pad 5 (nabu).
+description=Dynamic secondary-user auto-switch & lifecycle control, 60Hz display lock, adaptive CPU/GPU thermal profile, and Family Link supervision fix for Xiaomi Pad 5 (nabu) on KernelSU/Magisk/APatch.

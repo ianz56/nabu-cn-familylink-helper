@@ -1,0 +1,39 @@
+#!/bin/sh
+# Mock Android 'settings' binary for host tests.
+
+printf 'settings %s\n' "$*" >> "${MOCK_CALL_LOG:-/dev/null}"
+
+db="${MOCK_STATE_DIR}/settings.db"
+[ -f "$db" ] || : > "$db"
+
+user_id="global"
+if [ "$1" = "--user" ]; then
+  user_id="$2"
+  shift 2
+fi
+
+op="$1"
+ns="$2"
+key="$3"
+val="$4"
+
+full_key="${user_id}:${ns}:${key}"
+
+case "$op" in
+  get)
+    line=$(grep "^${full_key}=" "$db" 2>/dev/null | tail -1)
+    if [ -n "$line" ]; then
+      printf '%s\n' "${line#*=}"
+    else
+      printf 'null\n'
+    fi
+    ;;
+  put)
+    tmp="${db}.tmp.$$"
+    grep -v "^${full_key}=" "$db" > "$tmp" 2>/dev/null || true
+    printf '%s=%s\n' "$full_key" "$val" >> "$tmp"
+    mv "$tmp" "$db"
+    ;;
+esac
+
+exit 0

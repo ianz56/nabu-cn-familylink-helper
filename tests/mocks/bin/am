@@ -1,0 +1,51 @@
+#!/bin/sh
+# Mock Android 'am' binary for host tests.
+
+printf 'am %s\n' "$*" >> "${MOCK_CALL_LOG:-/dev/null}"
+
+action="$1"
+shift 2>/dev/null || true
+
+case "$action" in
+  get-current-user)
+    if [ -f "$MOCK_STATE_DIR/current_user" ]; then
+      cat "$MOCK_STATE_DIR/current_user"
+    else
+      printf '0\n'
+    fi
+    exit 0
+    ;;
+  switch-user)
+    uid="$1"
+    if [ "${MOCK_SWITCH_FAIL:-0}" = "1" ]; then
+      printf 'Error switching to user %s\n' "$uid" >&2
+      exit 1
+    fi
+    printf '%s\n' "$uid" > "$MOCK_STATE_DIR/current_user"
+    exit 0
+    ;;
+  stop-user)
+    uid=""
+    for arg in "$@"; do
+      case "$arg" in
+        -*) ;;
+        *) uid="$arg" ;;
+      esac
+    done
+    if [ "${MOCK_STOP_USER_EXIT:-0}" != "0" ]; then
+      exit "$MOCK_STOP_USER_EXIT"
+    fi
+    if [ -f "$MOCK_STATE_DIR/stop_user_leaves_state_${uid}" ]; then
+      cat "$MOCK_STATE_DIR/stop_user_leaves_state_${uid}" > "$MOCK_STATE_DIR/user_state_${uid}"
+    else
+      printf 'STOPPED\n' > "$MOCK_STATE_DIR/user_state_${uid}"
+    fi
+    exit 0
+    ;;
+  set-stop-user-on-switch)
+    printf '%s\n' "$1" > "$MOCK_STATE_DIR/stop_user_on_switch"
+    exit 0
+    ;;
+esac
+
+exit 0

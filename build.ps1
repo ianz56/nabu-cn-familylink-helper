@@ -1,24 +1,39 @@
-# Build script for Nabu CN System & Family Link Helper Magisk Module
+# Build script for Nabu Global Auto-Switch & Display Helper module
 # Run this in PowerShell from the project directory
 
-$ModuleName = "nabu-global-helper"
-$Version = "v2.2.1"
-$ZipName = "$ModuleName-$Version.zip"
-$ZipPath = Join-Path $PWD $ZipName
+$ErrorActionPreference = "Stop"
 
-# Remove old zip if it exists
-if (Test-Path $ZipPath) {
-    Remove-Item $ZipPath
-    Write-Host "Removed old $ZipName" -ForegroundColor Yellow
+$PropPath = Join-Path $PWD "module.prop"
+if (-not (Test-Path $PropPath)) {
+    Write-Host "Build failed: missing required file module.prop" -ForegroundColor Red
+    exit 1
 }
 
-Write-Host "Building $ZipName ..." -ForegroundColor Cyan
+$ModuleId = ""
+$Version = ""
+foreach ($line in Get-Content -Path $PropPath -Encoding UTF8) {
+    $trimmed = $line.Trim()
+    if (-not $trimmed -or $trimmed.StartsWith("#") -or -not $trimmed.Contains("=")) {
+        continue
+    }
+    $parts = $trimmed.Split("=", 2)
+    $key = $parts[0].Trim()
+    $val = $parts[1].Trim()
+    if ($key -eq "id") { $ModuleId = $val }
+    elseif ($key -eq "version") { $Version = $val }
+}
 
-# Use .NET ZipFile to preserve directory structure
-Add-Type -AssemblyName System.IO.Compression.FileSystem
+if (-not $ModuleId -or -not $Version) {
+    Write-Host "Build failed: module.prop must define both 'id' and 'version'" -ForegroundColor Red
+    exit 1
+}
 
-$filesToInclude = @(
+$ZipName = "$ModuleId-$Version.zip"
+$ZipPath = Join-Path $PWD $ZipName
+
+$requiredFiles = @(
     "module.prop",
+    "config.conf",
     "post-fs-data.sh",
     "service.sh",
     "action.sh",
@@ -28,42 +43,82 @@ $filesToInclude = @(
     "META-INF\com\google\android\updater-script"
 )
 
-# Recursively add all files in 'system' folder
-if (Test-Path "system") {
-    $systemFiles = Get-ChildItem -Path "system" -Recurse -File | ForEach-Object {
-        # Make the path relative to the module directory
+$missingFiles = @()
+foreach ($file in $requiredFiles) {
+    if (-not (Test-Path (Join-Path $PWD $file) -PathType Leaf)) {
+        $missingFiles += $file
+    }
+}
+
+$libFiles = @()
+$libDir = Join-Path $PWD "lib"
+if (Test-Path $libDir -PathType Container) {
+    $libFiles = Get-ChildItem -Path $libDir -Recurse -File -Filter "*.sh" | Sort-Object FullName | ForEach-Object {
+        $_.FullName.Substring($PWD.Path.Length + 1)
+    }
+}
+if (-not $libFiles -or $libFiles.Count -eq 0) {
+    $missingFiles += "lib\*.sh"
+}
+
+if ($missingFiles.Count -gt 0) {
+    Write-Host "Build failed: missing required source file(s):" -ForegroundColor Red
+    foreach ($m in $missingFiles) {
+        Write-Host "  - $m" -ForegroundColor Red
+    }
+    exit 1
+}
+
+$filesToInclude = @() + $requiredFiles + $libFiles
+
+if (Test-Path (Join-Path $PWD "system") -PathType Container) {
+    $systemFiles = Get-ChildItem -Path (Join-Path $PWD "system") -Recurse -File | Sort-Object FullName | ForEach-Object {
         $_.FullName.Substring($PWD.Path.Length + 1)
     }
     $filesToInclude += $systemFiles
 }
 
-$zip = [System.IO.Compression.ZipFile]::Open($ZipPath, 'Create')
-
-# Shell scripts that need Unix (LF) line endings for Android
-$shellScripts = @("post-fs-data.sh", "service.sh", "action.sh", "auto_switch.sh", "customize.sh")
-
-foreach ($file in $filesToInclude) {
-    $fullPath = Join-Path $PWD $file
-    $entryName = $file.Replace([System.IO.Path]::DirectorySeparatorChar, [char]0x2F)
-
-    # Convert CRLF to LF for shell scripts (Android requires Unix line endings)
-    if ($shellScripts -contains (Split-Path $file -Leaf)) {
-        $content = [System.IO.File]::ReadAllText($fullPath) -replace "`r`n", "`n"
-        $entry = $zip.CreateEntry($entryName, [System.IO.Compression.CompressionLevel]::Optimal)
-        $stream = $entry.Open()
-        $bytes = [System.Text.Encoding]::UTF8.GetBytes($content)
-        $stream.Write($bytes, 0, $bytes.Length)
-        $stream.Close()
-        Write-Host "  + $entryName (LF converted)" -ForegroundColor DarkCyan
-    } else {
-        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-            $zip, $fullPath, $entryName, [System.IO.Compression.CompressionLevel]::Optimal
-        ) | Out-Null
-        Write-Host "  + $entryName" -ForegroundColor DarkGray
-    }
+if (Test-Path $ZipPath) {
+    Remove-Item $ZipPath
+    Write-Host "Removed old $ZipName" -ForegroundColor Yellow
 }
 
-$zip.Dispose()
+Write-Host "Building $ZipName ..." -ForegroundColor Cyan
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [System.IO.Compression.ZipFile]::Open($ZipPath, 'Create')
+
+$lfBasenames = @("update-binary", "updater-script", "module.prop", "config.conf")
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+try {
+    foreach ($file in $filesToInclude) {
+        $fullPath = Join-Path $PWD $file
+        $entryName = $file.Replace([System.IO.Path]::DirectorySeparatorChar, [char]0x2F)
+        $leaf = Split-Path $file -Leaf
+        $ext = [System.IO.Path]::GetExtension($file)
+
+        if ($ext -eq ".sh" -or $lfBasenames -contains $leaf) {
+            $content = [System.IO.File]::ReadAllText($fullPath, [System.Text.Encoding]::UTF8) -replace "`r`n", "`n"
+            $entry = $zip.CreateEntry($entryName, [System.IO.Compression.CompressionLevel]::Optimal)
+            $stream = $entry.Open()
+            try {
+                $bytes = $utf8NoBom.GetBytes($content)
+                $stream.Write($bytes, 0, $bytes.Length)
+            } finally {
+                $stream.Close()
+            }
+            Write-Host "  + $entryName (LF normalized)" -ForegroundColor DarkCyan
+        } else {
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip, $fullPath, $entryName, [System.IO.Compression.CompressionLevel]::Optimal
+            ) | Out-Null
+            Write-Host "  + $entryName" -ForegroundColor DarkGray
+        }
+    }
+} finally {
+    $zip.Dispose()
+}
 
 if (Test-Path $ZipPath) {
     $size = (Get-Item $ZipPath).Length
@@ -71,7 +126,7 @@ if (Test-Path $ZipPath) {
     Write-Host "Build successful!" -ForegroundColor Green
     Write-Host "Output: $ZipName ($size bytes)" -ForegroundColor Green
     Write-Host ""
-    Write-Host "Transfer the ZIP to your device and flash via Magisk Manager." -ForegroundColor White
+    Write-Host "Transfer the ZIP to your device and flash via KernelSU, Magisk, or APatch." -ForegroundColor White
 } else {
     Write-Host "Build failed!" -ForegroundColor Red
     exit 1

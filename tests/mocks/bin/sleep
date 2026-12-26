@@ -1,0 +1,30 @@
+#!/bin/sh
+# Optional sleep mock for deterministic daemon loop & suspend simulation.
+# Inactive unless MOCK_SLEEP_ADVANCE_UPTIME=1.
+
+if [ "${MOCK_SLEEP_ADVANCE_UPTIME:-0}" = "1" ]; then
+  printf 'sleep %s\n' "$*" >> "${MOCK_CALL_LOG:-/dev/null}"
+  step="${MOCK_SLEEP_STEP_SECS:-$1}"
+  # Strip decimal if any, or use awk for float addition on PROC_UPTIME
+  if [ -n "$PROC_UPTIME" ] && [ -f "$PROC_UPTIME" ]; then
+    cur=$(awk '{print $1}' "$PROC_UPTIME" 2>/dev/null)
+    new_up=$(awk -v c="${cur:-0}" -v s="${step:-1}" 'BEGIN { printf "%.2f\n", c + s }')
+    printf '%s 500.00\n' "$new_up" > "$PROC_UPTIME"
+  fi
+  if [ -n "$MOCK_SLEEP_COUNT_FILE" ]; then
+    cnt=0
+    [ -f "$MOCK_SLEEP_COUNT_FILE" ] && cnt=$(cat "$MOCK_SLEEP_COUNT_FILE" 2>/dev/null || echo 0)
+    cnt=$((cnt + 1))
+    printf '%s\n' "$cnt" > "$MOCK_SLEEP_COUNT_FILE"
+    if [ -n "$MOCK_WAKE_ON_SLEEP_CALL" ] && [ "$cnt" -eq "$MOCK_WAKE_ON_SLEEP_CALL" ]; then
+      printf 'Awake\n' > "$MOCK_STATE_DIR/wakefulness"
+    fi
+    if [ -n "$MOCK_SLEEP_MAX_CALLS" ] && [ "$cnt" -ge "$MOCK_SLEEP_MAX_CALLS" ]; then
+      # Signal parent daemon to terminate cleanly after N loop ticks
+      kill -TERM "$PPID" 2>/dev/null || true
+    fi
+  fi
+  exit 0
+fi
+
+PATH="/bin:/usr/bin" exec sleep "$@"

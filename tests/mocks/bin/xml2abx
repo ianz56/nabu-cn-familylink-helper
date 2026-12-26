@@ -1,0 +1,17 @@
+#!/bin/sh
+printf 'xml2abx %s\n' "$*" >> "${MOCK_CALL_LOG:-/dev/null}"
+if [ "${MOCK_XML2ABX_FAIL:-0}" = "1" ]; then
+  exit 1
+fi
+in_file="$1"
+out_file="$2"
+[ -f "$in_file" ] || exit 1
+if [ "${MOCK_XML2ABX_CORRUPT:-0}" = "1" ]; then
+  printf '<!-- MOCK_ABX -->\n<corrupt />\n' > "$out_file"
+  exit 0
+fi
+{
+  printf '<!-- MOCK_ABX -->\n'
+  cat "$in_file"
+} > "$out_file"
+exit 0

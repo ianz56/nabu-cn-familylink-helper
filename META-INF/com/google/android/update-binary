@@ -6,8 +6,16 @@
 
 umask 022
 
-# echo before loading util_functions
-ui_print() { echo "$1"; }
+OUTFD="$2"
+ZIPFILE="$3"
+
+ui_print() {
+  if [ -n "$OUTFD" ] && [ "$OUTFD" -gt 2 ] 2>/dev/null; then
+    printf 'ui_print %s\nui_print\n' "$1" >&"$OUTFD" 2>/dev/null || printf '%s\n' "$1"
+  else
+    printf '%s\n' "$1"
+  fi
+}
 
 require_new_magisk() {
   ui_print "*******************************"
@@ -16,18 +24,103 @@ require_new_magisk() {
   exit 1
 }
 
+mount /data 2>/dev/null || true
+
 #########################
-# Load util_functions.sh
+# Magisk Installer Path
 #########################
 
-OUTFD=$2
-ZIPFILE=$3
+if [ -z "$KSU" ] && [ -z "$APATCH" ] && [ -f /data/adb/magisk/util_functions.sh ]; then
+  . /data/adb/magisk/util_functions.sh
+  if [ "${MAGISK_VER_CODE:-0}" -lt 20400 ] 2>/dev/null; then
+    require_new_magisk
+  fi
+  install_module
+  exit 0
+fi
 
-mount /data 2>/dev/null
+#########################################
+# Standalone / KernelSU / APatch Fallback
+#########################################
 
-[ -f /data/adb/magisk/util_functions.sh ] || require_new_magisk
-. /data/adb/magisk/util_functions.sh
-[ $MAGISK_VER_CODE -lt 20400 ] && require_new_magisk
+TMPDIR=""
+if [ -d /data/local/tmp ] && [ -w /data/local/tmp ]; then
+  TMPDIR="/data/local/tmp/nabu_install_$$"
+else
+  TMPDIR="/tmp/nabu_install_$$"
+fi
 
-install_module
+abort() {
+  ui_print "! $1"
+  [ -n "$TMPDIR" ] && [ -d "$TMPDIR" ] && rm -rf "$TMPDIR"
+  exit 1
+}
+
+set_perm() {
+  chown "$2:$3" "$1" 2>/dev/null || true
+  chmod "$4" "$1" || return 1
+  if [ -n "$5" ]; then
+    chcon "$5" "$1" 2>/dev/null || true
+  fi
+  return 0
+}
+
+set_perm_recursive() {
+  _spr_dir="$1"
+  _spr_uid="$2"
+  _spr_gid="$3"
+  _spr_dmode="$4"
+  _spr_fmode="$5"
+  _spr_ctx="$6"
+  _spr_list="$TMPDIR/spr_list.$$"
+
+  [ -e "$_spr_dir" ] || return 0
+
+  find "$_spr_dir" -type d > "$_spr_list" 2>/dev/null
+  while IFS= read -r _spr_item; do
+    [ -n "$_spr_item" ] && set_perm "$_spr_item" "$_spr_uid" "$_spr_gid" "$_spr_dmode" "$_spr_ctx"
+  done < "$_spr_list"
+
+  find "$_spr_dir" -type f > "$_spr_list" 2>/dev/null
+  while IFS= read -r _spr_item; do
+    [ -n "$_spr_item" ] && set_perm "$_spr_item" "$_spr_uid" "$_spr_gid" "$_spr_fmode" "$_spr_ctx"
+  done < "$_spr_list"
+
+  rm -f "$_spr_list"
+  return 0
+}
+
+[ -n "$ZIPFILE" ] && [ -f "$ZIPFILE" ] || abort "Invalid ZIPFILE: $ZIPFILE"
+command -v unzip >/dev/null 2>&1 || abort "unzip command not found"
+
+mkdir -p "$TMPDIR" || abort "Failed to create temporary directory"
+
+unzip -o "$ZIPFILE" module.prop -d "$TMPDIR" >/dev/null 2>&1 || abort "Failed to extract module.prop"
+MODID=$(sed -n 's/^id=//p' "$TMPDIR/module.prop" 2>/dev/null | tr -d '\r')
+[ -n "$MODID" ] || abort "Missing id in module.prop"
+
+mkdir -p /data/adb/modules 2>/dev/null || abort "Failed to access /data/adb/modules"
+
+if [ -d "/data/adb/modules/$MODID" ]; then
+  MODPATH="/data/adb/modules_update/$MODID"
+  rm -rf "$MODPATH"
+  mkdir -p "$MODPATH" || abort "Failed to create $MODPATH"
+  touch "/data/adb/modules/$MODID/update" 2>/dev/null || true
+elif [ -d /data/adb/modules_update ] || [ -n "$KSU" ] || [ -n "$APATCH" ]; then
+  MODPATH="/data/adb/modules_update/$MODID"
+  rm -rf "$MODPATH"
+  mkdir -p "$MODPATH" || abort "Failed to create $MODPATH"
+else
+  MODPATH="/data/adb/modules/$MODID"
+  mkdir -p "$MODPATH" || abort "Failed to create $MODPATH"
+fi
+
+unzip -o "$ZIPFILE" -x 'META-INF/*' -d "$MODPATH" >/dev/null 2>&1 || abort "Failed to extract module files"
+set_perm_recursive "$MODPATH" 0 0 0755 0644
+
+if [ -f "$MODPATH/customize.sh" ]; then
+  . "$MODPATH/customize.sh"
+fi
+
+rm -rf "$TMPDIR"
 exit 0
